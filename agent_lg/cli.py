@@ -9,6 +9,7 @@ from agent_lg.preflight import PreflightError
 from agent_lg.services.validation import CampaignSafetyError
 from agent_lg.services.method import CampaignMethod
 from agent_lg.services.status import campaign_status
+from agent_lg.tools.hypothesis import MEMORY_ORDERS
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +25,8 @@ def main():
                         help="Path to experiments DB txt file")
     parser.add_argument("--campaign-mode", choices=list(CampaignMethod.modes), default=None,
                         help="bo: 6 BO; bo-llm: 3 BO + 3 LLM (default); llm: 6 LLM. Resume uses the recorded mode.")
+    parser.add_argument("--memory-order", choices=MEMORY_ORDERS, default=argparse.SUPPRESS,
+                        help="Order the agent's scored observations by CSV row (default) or by latest pick. Resume uses the recorded order.")
     parser.add_argument("--papers", default=None, help="Local campaign papers (PDF/TXT/MD); required for LLM selection modes, optional for bo")
     parser.add_argument("--volume", type=float, default=1900,
                         help="Target mixture volume in µL")
@@ -69,6 +72,7 @@ def main():
                     help="Maximum number of graph execution steps before raising recursion error")
 
     args = parser.parse_args()
+    memory_order = getattr(args, "memory_order", None)
     if args.replay_data and not args.dry_run and not args.resume:
         parser.error('--replay-data requires --dry-run')
     if args.status:
@@ -122,6 +126,7 @@ def main():
                 db_path = args.db,
                 recursion_limit = args.recursion_limit,
                 campaign_mode = args.campaign_mode,
+                memory_order = memory_order,
                 papers_dir = args.papers,
                 replay_data = args.replay_data,
                 dry_run = True if args.dry_run else None,
@@ -166,6 +171,7 @@ def main():
             recursion_limit = args.recursion_limit,
             n_bo_iters = args.n_bo_iters,
             campaign_mode = args.campaign_mode,
+            memory_order = memory_order,
             papers_dir = args.papers,
             replay_data = args.replay_data,
         )

@@ -35,6 +35,7 @@ _NORM_OSC = sum(abs(c) for c in _COEF_OSC)
 _NORM_SIG = sum(abs(c) for c in _COEF_SIG)
 
 REWARD_COLS = ["reward_oscillation", "reward_signal"]
+PICK_ORDER_COL = "pick_order"
 
 # Match robot results to pool rows using concentrations rounded to the grid precision.
 CONC_COLS = ["conc_MA_M", "conc_NaBrO3_M", "conc_H2SO4_M", "conc_Ru_M"]
@@ -176,7 +177,7 @@ def concentration_keys(frame):
 
 
 @locked_dataset
-def sync_results_into_pool(pool_path, results_path):
+def sync_results_into_pool(pool_path, results_path, *, pick_slots=None):
     """Match robot results to pool rows by rounded concentrations."""
     revision = file_revision(pool_path)
     pool = read_csv(pool_path)
@@ -213,7 +214,23 @@ def sync_results_into_pool(pool_path, results_path):
                 pool.at[ci, c] = rr[c]
             n_filled += 1
 
-    if n_filled:
+    order_updated = False
+    if pick_slots:
+        slots = pool["exp_id"].astype(str).map(pick_slots)
+        if PICK_ORDER_COL not in pool:
+            pool[PICK_ORDER_COL] = pd.Series(pd.NA, index=pool.index, dtype="Int64")
+        orders = pd.to_numeric(pool[PICK_ORDER_COL], errors="coerce").replace([np.inf, -np.inf], np.nan)
+        needs_order = slots.notna() & orders.isna()
+        order_updated = needs_order.any()
+        if order_updated:
+            # Reuse the batch's starting number if part of it is already recorded.
+            batch_starts = (orders - slots).dropna().unique()
+            if len(batch_starts) > 1:
+                raise ValueError("[sync_results_into_pool] Inconsistent pick order for the current batch")
+            start = int(batch_starts[0]) if len(batch_starts) else int(orders.fillna(0).max()) + 1
+            pool.loc[needs_order, PICK_ORDER_COL] = slots.loc[needs_order].astype("Int64") + start
+
+    if n_filled or order_updated:
         write_csv_atomic(pool, pool_path, revision)
     return n_filled
 

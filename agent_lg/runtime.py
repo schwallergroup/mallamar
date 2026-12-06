@@ -15,6 +15,7 @@ from agent_lg.config import CHECKPOINT_DB, AVAILABLE_CONFIGS, configure_configs
 from agent_lg.graph import build_graph
 from agent_lg.preflight import check_agentic_config, PreflightError
 from agent_lg.tools_registry import TOOL_MAP
+from agent_lg.tools.hypothesis import DEFAULT_MEMORY_ORDER, MEMORY_ORDER_ENV, MEMORY_ORDERS
 from agent_lg.tools.robot import _tool_wait_for_result
 from agent_lg.services.replay import ReplayController
 from agent_lg.services.validation import CampaignSafetyError
@@ -35,7 +36,8 @@ class CampaignSession:
         if not self.controller.acquire(blocking=False):
             raise CampaignSafetyError('[session] Another agent is active in this Python process; run parallel campaigns in separate processes')
         try:
-            keys = (*CAMPAIGN_ENVIRONMENT, 'MALLAMAR_ARTIFACTS_RECORD', 'MALLAMAR_MODEL_REVISIONS', 'MALLAMAR_DRY_RUN', 'OCEAN_BO_ITER')
+            keys = (*CAMPAIGN_ENVIRONMENT, MEMORY_ORDER_ENV, 'MALLAMAR_ARTIFACTS_RECORD',
+                    'MALLAMAR_MODEL_REVISIONS', 'MALLAMAR_DRY_RUN', 'OCEAN_BO_ITER')
             self.environment = {key: os.getenv(key) for key in keys}
             self.configs_dir = agent_config.CONFIGS_DIR
             self.configs = [(name, model_config, model_config['path']) for name, model_config in AVAILABLE_CONFIGS.items()]
@@ -158,11 +160,14 @@ def run_agent(
     campaign_mode: str | None = None,
     papers_dir: str | None = None,
     replay_data: str | None = None,
+    memory_order: str | None = None,
 ):
     """Run or resume six-point BO, mixed or LLM campaigns with saved settings."""
     load_dotenv(Path.cwd() / ".env") # use the caller's workspace
     if checkpoint_db == ":memory:":
         raise PreflightError("[campaign] Use a checkpoint file; in-memory campaigns cannot recover after a crash")
+    if memory_order is not None and memory_order not in MEMORY_ORDERS:
+        raise PreflightError('[campaign] memory_order must be csv or latest-picked')
 
     db_path = str(Path(db_path).expanduser().resolve()) if db_path else db_path
     checkpoint_db = str(Path(checkpoint_db).expanduser().resolve())
@@ -175,6 +180,12 @@ def run_agent(
         if record is not None:
             if dry_run and not record['settings']['dry_run']:
                 raise ValueError('dry_run differs from the original hardware campaign; start a new campaign for dry-run')
+            saved_memory_order = record['settings'].get('memory_order', DEFAULT_MEMORY_ORDER)
+            if saved_memory_order not in MEMORY_ORDERS:
+                raise ValueError('Invalid memory_order in saved campaign settings.')
+            if memory_order is not None and memory_order != saved_memory_order:
+                raise ValueError(f'memory_order differs from the original campaign; resume uses {saved_memory_order!r}')
+            memory_order = saved_memory_order
             options = saved_settings.restore(record)
             db_path, user_message = options['db_path'], options['user_message']
             model_name, backend, base_url = options['model_name'], options['backend'], options['base_url']
@@ -183,6 +194,8 @@ def run_agent(
     except (OSError, ValueError) as error:
         raise CampaignSafetyError(f'[settings] {error}') from error
 
+    if memory_order is None:
+        memory_order = DEFAULT_MEMORY_ORDER
     try:
         if record is None:
             CampaignRecipes().check_environment()
@@ -277,13 +290,14 @@ def run_agent(
                 record = saved_settings.create({'db_path': str(Path(db_path).expanduser().resolve()), 'user_message': user_message,
                         'model_name': model_name, 'backend': backend, 'base_url': base_url,
                         'auto_approve': auto_approve, 'dry_run': dry_run, 'reward_mode': reward_mode,
-                        'recursion_limit': recursion_limit, 'n_bo_iters': n_bo_iters})
+                        'recursion_limit': recursion_limit, 'n_bo_iters': n_bo_iters, 'memory_order': memory_order})
             elif saved_settings.load() != record:
                 raise CampaignSafetyError('[settings] Settings changed while acquiring ownership; inspect the campaign')
 
             saved_settings.restore(record) # use the same absolute deployment paths on start and restart
             configure_configs()
             os.environ['MALLAMAR_ARTIFACTS_RECORD'] = str(saved_settings.path)
+            os.environ[MEMORY_ORDER_ENV] = memory_order
 
             print(f"AGENT START [{backend.upper()} {model_name}]")
             print(f"Thread ID: {thread_id}")
@@ -374,6 +388,7 @@ def resume_agent(
     papers_dir: str | None = None,
     replay_data: str | None = None,
     dry_run: bool | None = None,
+    memory_order: str | None = None,
 ):
     """Resume using saved settings; explicit method changes are rejected."""
     saved_settings = CampaignSettings(checkpoint_db, thread_id)
@@ -381,7 +396,7 @@ def resume_agent(
         record = saved_settings.load()
         if record is None:
             raise ValueError('No saved campaign settings; legacy checkpoints need their original configuration verified')
-        options = record['settings']
+        options = {'memory_order': DEFAULT_MEMORY_ORDER, **record['settings']}
         method = CampaignMethod.from_environment(record['environment'])
         if campaign_mode is not None and (method is None or method.mode != campaign_mode):
             raise ValueError('[method] campaign_mode differs from the original campaign')
@@ -391,7 +406,8 @@ def resume_agent(
             raise ValueError('[replay] Source differs from the original campaign')
         overrides = {'model_name': model_name, 'backend': backend, 'base_url': base_url,
                      'auto_approve': auto_approve, 'reward_mode': reward_mode,
-                     'db_path': db_path, 'recursion_limit': recursion_limit, 'dry_run': dry_run}
+                     'db_path': db_path, 'recursion_limit': recursion_limit, 'dry_run': dry_run,
+                     'memory_order': memory_order}
         for key, value in overrides.items():
             if key == 'db_path' and value is not None:
                 value = str(Path(value).expanduser().resolve())

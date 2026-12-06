@@ -62,6 +62,7 @@ wandb
 
 # Measurements, model weights and local papers.
 *.csv
+!/datasets/Grid_search.csv
 *.tsv
 *.parquet
 *.feather
@@ -91,6 +92,7 @@ wandb
 !/vendor/alice/README.md
 !/agent_lg/prompts/*.md
 !/requirements.txt
+!/replay-environment.txt
 !/environment.yaml
 !/agent_lg/configs/t5gemma_s_joint.yaml
 !/datasets/mallamar_bz_pool_10k.csv

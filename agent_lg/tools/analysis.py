@@ -9,26 +9,30 @@ from alice.initialization.initializers import landscape_roughness, weighted_maxi
 from alice.utils.diagnostics import sampling_coverage, suggestion_diversity, hypervolume_2d as _hv_2d
 from sklearn.preprocessing import MinMaxScaler
 from agent_lg.config import CONC_COLS, HERE, REF_POINT
+from agent_lg.rewards import PICK_ORDER_COL
 
 logger = logging.getLogger(__name__)
 
 def _tool_read_dataset(path: str):
+    campaign = os.getenv("OCEAN_CAMPAIGN_DB")
     try:
         df = read_campaign_csv(path)
     except FileNotFoundError:
         # Validate the path supplied by the agent.
-        campaign = os.getenv("OCEAN_CAMPAIGN_DB")
         if campaign and Path(campaign).exists() and Path(path) != Path(campaign):
             print(f"[read_dataset] path not found: {path!r} — single-pool mode, "
                   f"redirecting to OCEAN_CAMPAIGN_DB={campaign!r}")
             try:
                 df = read_campaign_csv(campaign)
+                path = campaign
             except Exception as e:
                 return {"error": f"redirect to {campaign} also failed: {e}"}
         else:
             return {"error": f"FileNotFoundError: {path}"}
     except Exception as e:
         return {"error": str(e)}
+    if campaign and Path(path).expanduser().resolve() == Path(campaign).expanduser().resolve():
+        df = df.drop(columns=PICK_ORDER_COL, errors="ignore")
     reward_cols = [c for c in df.columns if c.startswith("reward_")]
     info = {"n_rows": len(df), "columns": list(df.columns)}
     if reward_cols:

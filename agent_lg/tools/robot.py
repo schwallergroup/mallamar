@@ -150,6 +150,15 @@ def _tool_submit_protocol(json_path: str = None, proto_path: str = None,
     return outcome
 
 
+def _collected_pick_slots(record, found):
+    """Map collected result IDs to their positions in the submitted protocol."""
+    if not found or not (submitted := record.get("submitted_concentrations")):
+        return {}
+    slots = {key: slot for slot, key in enumerate(ResultMatcher(submitted).keys)}
+    found_keys = ResultMatcher([item["conc"] for item in found]).keys
+    return {item["exp_id"]: slots[key] for item, key in zip(found, found_keys) if key in slots}
+
+
 def _tool_wait_for_result(concs: list, db_path: str,
                           poll_s: float = 30.0, timeout_s: float = 36_000.0,
                           qc_after_n: int | None = None, qc_volume_uL: float = 1900.0,
@@ -273,7 +282,8 @@ def _tool_wait_for_result(concs: list, db_path: str,
     # Copy robot results into matching pool rows before the next BO selection.
     if os.getenv("OCEAN_CAMPAIGN_DB"):
         try:
-            n_synced = sync_results_into_pool(db_path, poll_path)
+            pick_slots = _collected_pick_slots(record, found)
+            n_synced = sync_results_into_pool(db_path, poll_path, pick_slots=pick_slots)
             if n_synced:
                 print(f"[wait_for_result] synced {n_synced} measured results into the pool.")
             if journal and found:

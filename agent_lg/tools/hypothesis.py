@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib, json, os, logging, pandas as pd, fitz
 from pathlib import Path
 from agent_lg.config import CONC_COLS
+from agent_lg.rewards import PICK_ORDER_COL
 
 from agent_lg.services.profiling import profile_step, profiled
 
@@ -19,6 +20,9 @@ _TOTAL = 16000
 
 # Rows of observed data shown back to the agent each iteration.
 _MAX_OBS_ROWS = 60
+DEFAULT_MEMORY_ORDER = "csv"
+MEMORY_ORDERS = (DEFAULT_MEMORY_ORDER, "latest-picked")
+MEMORY_ORDER_ENV = "MALLAMAR_MEMORY_ORDER"
 
 _SHORT = {"conc_MA_M": "MA", "conc_NaBrO3_M": "NaBrO3",
           "conc_H2SO4_M": "H2SO4", "conc_Ru_M": "Ru"}
@@ -77,6 +81,9 @@ def observed_table(db_path: str, max_rows: int = _MAX_OBS_ROWS):
     obs = df.dropna(subset=rcols)
     if obs.empty:
         return "(nothing measured yet)"
+    if os.getenv(MEMORY_ORDER_ENV) == "latest-picked" and PICK_ORDER_COL in obs:
+        obs = obs.sort_values(PICK_ORDER_COL, kind="stable", na_position="first",
+                              key=lambda values: pd.to_numeric(values, errors="coerce"))
     obs = obs.tail(max_rows)
 
     head = "  ".join(_SHORT.get(c, c) for c in ccols) + "  | r_osc  r_sig"

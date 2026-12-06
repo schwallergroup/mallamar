@@ -3,7 +3,9 @@ import hashlib, json
 from pathlib import Path
 import numpy as np
 import pandas as pd
-from agent_lg.rewards import CONC_COLS, RAW_COLS, REWARD_COLS, FAILURE_MODE_COL, FAILURE_CHEMISTRY, concentration_keys
+from agent_lg.rewards import (
+    CONC_COLS, RAW_COLS, REWARD_COLS, FAILURE_MODE_COL, FAILURE_CHEMISTRY, PICK_ORDER_COL, concentration_keys,
+)
 from agent_lg.services.artifacts import file_digest
 from agent_lg.services.batches import BatchJournal
 from agent_lg.services.pools import CampaignPool
@@ -59,6 +61,8 @@ class ReplayController:
         columns = {'exp_id', *self.data.columns}
         if pool:
             columns.update(['prompt', *REWARD_COLS, FAILURE_MODE_COL])
+            if PICK_ORDER_COL in frame:
+                columns.add(PICK_ORDER_COL)
         if (set(frame.columns) != columns or frame['exp_id'].isna().any()
                 or frame['exp_id'].duplicated().any()):
             raise CampaignSafetyError('[replay] Invalid replay measurements; original file preserved')
@@ -121,6 +125,7 @@ class ReplayController:
             masked.insert(0, 'exp_id', pd.Series(None, index=masked.index, dtype=object))
             for column in RAW_COLS + REWARD_COLS + [FAILURE_MODE_COL]:
                 masked[column] = np.nan
+            masked[PICK_ORDER_COL] = pd.NA
             write_csv_atomic(masked, self.db_path, None)
         current = read_csv(self.db_path)
         if (not set(inputs.columns).issubset(current.columns)
@@ -130,6 +135,8 @@ class ReplayController:
         outcomes = ['exp_id', *RAW_COLS, *REWARD_COLS, FAILURE_MODE_COL]
         if not set(outcomes).issubset(current.columns):
             raise CampaignSafetyError('[replay] Working pool outcome columns are missing; original file preserved')
+        if PICK_ORDER_COL in current:
+            outcomes.append(PICK_ORDER_COL)
         revealed = current['exp_id'].notna()
         self._validate_measurements(current.loc[revealed], pool=True)
         if current.loc[~revealed, outcomes].notna().any().any():
